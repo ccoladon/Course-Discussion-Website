@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from courses.models import Enrollment
 from courses.permissions import can_moderate_section, is_enrolled_in_course
+from core.text import looks_like_spam
 
 from .models import Channel, Message, Report
 from .serializers import (
@@ -77,6 +78,17 @@ class ChannelMessageListView(APIView):
         serializer = MessageCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        body = serializer.validated_data["body"]
+        if looks_like_spam(body):
+            raise ValidationError(
+                {
+                    "body": (
+                        "That looks like spam. Trim the links or the shouting "
+                        "and try again."
+                    )
+                }
+            )
+
         parent = None
         parent_id = serializer.validated_data.get("parent")
         if parent_id:
@@ -87,7 +99,7 @@ class ChannelMessageListView(APIView):
         message = Message.objects.create(
             channel=channel,
             author=request.user,
-            body=serializer.validated_data["body"],
+            body=body,
             parent=parent,
         )
         _broadcast(channel.id, message)

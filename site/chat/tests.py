@@ -192,3 +192,38 @@ class WeeklyDigestTests(TestCase):
     def test_digest_skips_quiet_courses(self):
         call_command("send_weekly_digest")
         self.assertEqual(mail.outbox, [])
+
+
+class MessageSpamTests(TestCase):
+    """Posting should reject obvious link spam and shouting."""
+
+    def setUp(self):
+        self.university = University.objects.create(
+            name="Stanford University", slug="stanford", email_domains=["stanford.edu"]
+        )
+        self.course = _setup_course(self.university)
+        self.section = self.course.default_section
+        self.channel = self.section.channels.get(name="general")
+
+        self.student = make_user("alice@stanford.edu", self.university)
+        Enrollment.objects.create(user=self.student, section=self.section)
+        self.client = auth_client(self.student)
+
+    def test_link_spam_is_rejected_and_not_stored(self):
+        body = " ".join(f"https://spam.example/{index}" for index in range(6))
+        response = self.client.post(
+            f"/api/channels/{self.channel.id}/messages/",
+            {"body": body},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("body", response.json())
+        self.assertFalse(Message.objects.filter(channel=self.channel).exists())
+
+    def test_normal_message_with_a_link_is_accepted(self):
+        response = self.client.post(
+            f"/api/channels/{self.channel.id}/messages/",
+            {"body": "Here are the lecture notes: https://example.com/notes"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
