@@ -41,6 +41,60 @@ def _broadcast(channel_id: int, message: Message):
     )
 
 
+def _moderator_emails_for_section(section) -> list[str]:
+    """Emails of everyone who can moderate ``section`` (professor + TAs)."""
+    emails: set[str] = set()
+
+    if section.professor_id and section.proffesor.user.email:
+        emails.add(section.professor.user.email)
+
+    ta_emails = (
+        Enrollment.objects.filter(
+            section=section,
+            role__in=[Enrollment.ROLE_PROFESSOR, Enrollment.ROLE_TA],
+        )
+        .exclude(user__email="")
+        .values_list("user__email", flat=True)
+    )
+    emails.update(ta_emails)
+    return sorted(emails)
+
+
+def _notify_moderators_of_report(report: Report) -> None:
+    """Email the section's moderators about a new report. Fire-and-forget."""
+    from django.conf import settings
+    from django.core.mail import send_mail
+
+    section = report.message.channel.section
+    recipients = _moderator_emails_for_section(section)
+
+    if not recipients:
+        fallback = settings.ADMIN_NOTIFICATION_EMAIL
+        if not fallback:
+            return
+        recipients = [fallback]
+
+    # Never alert a moderator about their own report.
+    reporter_email = report.reporter.email
+    recipients = [email for email in recipients if email != reporter_email]
+    if not recipients:
+        return
+
+    body = (
+        f"A message in #{report.message.channel.name} ({section.course.code}) "
+        f"was reported by {report.reporter.profile.public_name}.\n\n"
+        f"Reason: {report.reason}\n\n"
+        f"Message:\n{report.message.body[:500]}\n"
+    )
+    send_mail(
+        subject=f"[{section.course.code}] Message reported",
+        message=body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=recipients,
+        fail_silently=True,
+    )
+
+
 class ChannelMessageListView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -274,14 +328,21 @@ class ReportCreateView(APIView):
     def post(self, request):
         serializer = ReportCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        message = get_object_or_404(Message, pk=serializer.validated_data["message"])
+        message = get_object_or_404(
+            Message.objects.select_related(
+                "channel__section__course", "channel__section__professor__user"
+            ),
+            pk=serializer.validated_data["message"],
+        )
         _channel_for_user(request, message.channel_id)
 
-        Report.objects.get_or_create(
+        report, created = Report.objects.get_or_create(
             message=message,
             reporter=request.user,
             defaults={"reason": serializer.validated_data["reason"]},
         )
+        if created:
+            _notify_moderators_of_report(report)
         return Response(
             {"detail": "Thanks — a moderator will review this."},
             status=status.HTTP_201_CREATED,
