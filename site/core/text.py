@@ -20,6 +20,33 @@ def sanitize_markdown(text: str) -> str:
     return cleaned.replace("\r\n", "\n").strip()
 
 
+_SPAM_LINK_RE = re.compile(r"https?://", re.IGNORECASE)
+
+MAX_LINKS_PER_MESSAGE = 3
+SHOUT_MIN_LETTERS = 24
+SHOUT_UPPER_RATIO = 0.8
+
+
+def looks_like_spam(text: str) -> bool:
+    """Cheap content heuristics for link spam and shouting.
+
+    Deliberately conservative: this is a course chat, so a study-resources
+    post carrying a handful of links must still get through, and short
+    all-caps strings such as ``CS 101`` or ``FINAL`` must not trip the
+    shouting check.
+    """
+    if len(_SPAM_LINK_RE.findall(text)) > MAX_LINK_PER_MESSAGE:
+        return True
+
+    letters = [char for char in text if char.isalpha()]
+    if len(letters) >= SHOUT_MIN_LETTERS:
+        upper = sum(1 for char in letters if char.isupper())
+        if upper / len(letters) >= SHOUT_UPPER_RATIO:
+            return True
+
+    return False
+
+
 _COURSE_CODE_RE = re.compile(r"^([A-Za-z]+)\s*[-_]?\s*(\d{1,4}[A-Za-z]*)$")
 
 
