@@ -188,6 +188,8 @@ EMAIL_BACKEND = config(
 )
 RESEND_API_KEY = config("RESEND_API_KEY", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="Course Chat <noreply@example.com>")
+# Where moderation alerts go when a section has no professor/TAs configured.
+ADMIN_NOTIFICATION_EMAIL = config("ADMIN_NOTIFICATION_EMAIL", default="")
 
 # ---------------------------------------------------------------------------
 # Static & media

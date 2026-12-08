@@ -192,3 +192,55 @@ class WeeklyDigestTests(TestCase):
     def test_digest_skips_quiet_courses(self):
         call_command("send_weekly_digest")
         self.assertEqual(mail.outbox, [])
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class ReportNotificationTests(TestCase):
+    """Reporting a message should alert the section's moderators."""
+
+    def setUp(self):
+        self.university = University.objects.create(
+            name="Stanford University", slug="stanford", email_domains=["stanford.edu"]
+        )
+        self.course = _setup_course(self.university)
+        self.section = self.course.default_section
+        self.channel = self.section.channels.get(name="general")
+
+        self.professor = make_user("prof@stanford.edu", self.university)
+        self.section.professor = self.professor.profile
+        self.section.save()
+
+        self.student = make_user("alice@stanford.edu", self.university)
+        Enrollment.objects.create(user=self.student, section=self.section)
+        self.client = auth_client(self.student)
+
+        self.message = Message.objects.create(
+            channel=self.channel, author=self.student, body="Buy my essay service"
+        )
+
+    def _report(self, reason="Spam"):
+        return self.client.post(
+            "/api/reports/",
+            {"message": self.message.id, "reason": reason},
+            format="json",
+        )
+
+    def test_report_emails_professor(self):
+        response = self._report()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("prof@stanford.edu", mail.outbox[0].to)
+        self.assertIn("Spam", mail.outbox[0].body)
+
+    def test_duplicate_report_does_not_email_twice(self):
+        self._report()
+        self._report()
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_settings(ADMIN_NOTIFICATION_EMAIL="admin@example.com")
+    def test_falls_back_to_admin_when_section_has_no_moderators(self):
+        self.section.professor = None
+        self.section.save()
+        self._report()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("admin@example.com", mail.outbox[0].to)
